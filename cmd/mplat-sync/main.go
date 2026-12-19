@@ -19,6 +19,8 @@ var version = "dev"
 
 type model struct {
 	delivery        *app.Delivery
+	web             app.WebHost
+	webView         *app.WebView
 	server          *syncer.ProtocolServer
 	scanner         *syncer.Scanner
 	root            string
@@ -105,7 +107,43 @@ func (m *model) page() {
 		if last != "" {
 			ui.Text("最近同步：" + last).Muted()
 		}
+		ui.Row().Gap(8).Children(func() {
+			if ui.Button("打开工作台").Clicked() {
+				if m.webView == nil {
+					m.openWorkbench()
+				} else {
+					m.webView.Load(m.origin)
+				}
+			}
+			if ui.Button("刷新工作台").Clicked() && m.webView != nil {
+				m.webView.Reload()
+			}
+		})
+		content := ui.Slot().Grow(1)
+		if m.webView != nil {
+			content.NativeView(m.webView.ID())
+		}
 	})
+}
+
+func (m *model) openWorkbench() {
+	view, err := m.web.Open(app.WebViewConfig{
+		URL:       m.origin,
+		Partition: "mplat-workbench",
+		OnLoad: func(load app.WebLoad) {
+			if load.Phase == app.WebLoadFinished {
+				m.status = "工作台页面已加载"
+			}
+		},
+		OnProcessFailed: func(failure app.WebProcessFailure) {
+			m.status = "工作台页面进程异常：" + fmt.Sprint(failure)
+		},
+	})
+	if err != nil {
+		m.status = "系统网页引擎不可用：" + err.Error()
+		return
+	}
+	m.webView = view
 }
 
 func (m *model) connect() {
@@ -261,6 +299,7 @@ func runImport(root, origin string, username, password string, interval time.Dur
 	defer server.Close()
 	var delivery app.Delivery
 	m := &model{delivery: &delivery, server: server, scanner: scanner, root: root, origin: origin, code: server.Code(), status: "等待工作台导入", insecure: insecure}
+	m.web.OnReady = m.openWorkbench
 	server.OnConfigure = m.onConfigured
 	go func() {
 		if err := server.Serve(); err != nil && !strings.Contains(err.Error(), "Server closed") {
@@ -278,7 +317,7 @@ func runImport(root, origin string, username, password string, interval time.Dur
 			}
 		}
 	}
-	return desktop.Run(app.Config{Title: "mplat Project Syncer", Width: 720, Height: 620, Delivery: &delivery}, ui.PageConfig{View: m.page})
+	return desktop.Run(app.Config{Title: "mplat Project Syncer", Width: 1280, Height: 860, Delivery: &delivery, Web: &m.web}, ui.PageConfig{View: m.page})
 }
 
 func runWatch(root, origin, projectID, repositoryName, branches, username, password string, interval time.Duration, insecure bool) error {
@@ -310,11 +349,12 @@ func runWatch(root, origin, projectID, repositoryName, branches, username, passw
 	target := syncer.Target{Origin: origin, ProjectID: projectID, RepositoryName: repositoryName, Branches: branchList}
 	var delivery app.Delivery
 	m := &model{delivery: &delivery, root: root, origin: origin, target: target, configured: true, status: "已配置", username: username, password: password, insecure: insecure}
+	m.web.OnReady = m.openWorkbench
 	m.engine = syncer.NewEngine(repo, target, interval, m.onSync)
 	if err := m.engine.Start(); err != nil {
 		return err
 	}
-	return desktop.Run(app.Config{Title: "mplat Project Syncer", Width: 720, Height: 520, Delivery: &delivery}, ui.PageConfig{View: m.page})
+	return desktop.Run(app.Config{Title: "mplat Project Syncer", Width: 1280, Height: 860, Delivery: &delivery, Web: &m.web}, ui.PageConfig{View: m.page})
 }
 
 func main() {

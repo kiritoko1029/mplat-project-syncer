@@ -47,6 +47,10 @@ jobs:
           if [ "$GOOS" = windows ]; then suffix=.exe; fi
           flags="-s -w -X main.version=${GITHUB_REF_NAME}"
           if [ "$GOOS" = windows ]; then flags="-H=windowsgui $flags"; fi
+          if [ "$GOOS" = windows ]; then
+            go install github.com/tc-hib/go-winres@latest
+            "$(go env GOPATH)/bin/go-winres" simply --icon=assets/icon/mplat-sync.ico --manifest=gui --arch=amd64 --output=rsrc
+          fi
           go build -trimpath -ldflags "$flags" -o "dist/mplat-sync-${GOOS}-${GOARCH}${suffix}" ./cmd/mplat-sync
       - name: Archive
         shell: bash
@@ -55,6 +59,7 @@ jobs:
           if [ "${{ matrix.goos }}" = darwin ]; then
             mkdir -p dist/mplat-sync.app/Contents/MacOS dist/mplat-sync.app/Contents/Resources
             mv "dist/mplat-sync-darwin-${{ matrix.goarch }}" dist/mplat-sync.app/Contents/MacOS/mplat-sync
+            cp assets/icon/mplat-sync-icon.png dist/mplat-sync.app/Contents/Resources/mplat-sync-icon.png
             cat > dist/mplat-sync.app/Contents/Info.plist <<'PLIST'
             <?xml version="1.0" encoding="UTF-8"?>
             <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -64,6 +69,8 @@ jobs:
               <key>CFBundleIdentifier</key><string>com.kiritoko1029.mplat-project-syncer</string>
               <key>CFBundleName</key><string>mplat Project Syncer</string>
               <key>CFBundlePackageType</key><string>APPL</string>
+              <key>CFBundleIconFile</key><string>mplat-sync-icon.png</string>
+              <key>CFBundleIconFiles</key><array><string>mplat-sync-icon.png</string></array>
               <key>CFBundleShortVersionString</key><string>${GITHUB_REF_NAME}</string>
               <key>CFBundleVersion</key><string>${GITHUB_SHA}</string>
               <key>LSMinimumSystemVersion</key><string>12.0</string>
