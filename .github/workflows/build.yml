@@ -60,6 +60,7 @@ jobs:
             mkdir -p dist/mplat-sync.app/Contents/MacOS dist/mplat-sync.app/Contents/Resources
             mv "dist/mplat-sync-darwin-${{ matrix.goarch }}" dist/mplat-sync.app/Contents/MacOS/mplat-sync
             cp assets/icon/mplat-sync-icon.png dist/mplat-sync.app/Contents/Resources/mplat-sync-icon.png
+            cp assets/icon/mplat-sync.icns dist/mplat-sync.app/Contents/Resources/mplat-sync.icns
             cat > dist/mplat-sync.app/Contents/Info.plist <<'PLIST'
             <?xml version="1.0" encoding="UTF-8"?>
             <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -69,8 +70,8 @@ jobs:
               <key>CFBundleIdentifier</key><string>com.kiritoko1029.mplat-project-syncer</string>
               <key>CFBundleName</key><string>mplat Project Syncer</string>
               <key>CFBundlePackageType</key><string>APPL</string>
-              <key>CFBundleIconFile</key><string>mplat-sync-icon.png</string>
-              <key>CFBundleIconFiles</key><array><string>mplat-sync-icon.png</string></array>
+              <key>CFBundleIconFile</key><string>mplat-sync.icns</string>
+              <key>CFBundleIconFiles</key><array><string>mplat-sync.icns</string></array>
               <key>CFBundleShortVersionString</key><string>${GITHUB_REF_NAME}</string>
               <key>CFBundleVersion</key><string>${GITHUB_SHA}</string>
               <key>LSMinimumSystemVersion</key><string>12.0</string>
