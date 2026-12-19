@@ -49,7 +49,7 @@ jobs:
           if [ "$GOOS" = windows ]; then flags="-H=windowsgui $flags"; fi
           if [ "$GOOS" = windows ]; then
             go install github.com/tc-hib/go-winres@latest
-            "$(go env GOPATH)/bin/go-winres" simply --icon=assets/icon/mplat-sync.ico --manifest=gui --arch=amd64 --output=rsrc
+            "$(go env GOPATH)/bin/go-winres" simply --icon=assets/icon/mplat-sync.ico --manifest=gui --arch=amd64 --out=rsrc
           fi
           go build -trimpath -ldflags "$flags" -o "dist/mplat-sync-${GOOS}-${GOARCH}${suffix}" ./cmd/mplat-sync
       - name: Archive
