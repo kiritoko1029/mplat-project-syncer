@@ -68,7 +68,7 @@ jobs:
               <key>CFBundleVersion</key><string>${GITHUB_SHA}</string>
               <key>LSMinimumSystemVersion</key><string>12.0</string>
             </dict></plist>
-PLIST
+          PLIST
             chmod +x dist/mplat-sync.app/Contents/MacOS/mplat-sync
             ditto -c -k --sequesterRsrc --keepParent dist/mplat-sync.app "release/mplat-sync-darwin-${{ matrix.goarch }}.app.zip"
           elif [ "${{ matrix.archive }}" = zip ]; then
