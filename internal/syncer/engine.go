@@ -10,6 +10,7 @@ import (
 type Credentials struct {
 	Username string
 	Password string
+	Token    string
 }
 
 type Status struct {
@@ -44,13 +45,19 @@ func (e *Engine) SetCredentials(creds Credentials) {
 	e.creds = creds
 }
 
+func (e *Engine) SetToken(token string) {
+	e.mu.Lock()
+	e.creds.Token = token
+	e.mu.Unlock()
+}
+
 func (e *Engine) Start() error {
 	e.mu.Lock()
 	if e.running {
 		e.mu.Unlock()
 		return nil
 	}
-	if e.creds.Username == "" || e.creds.Password == "" {
+	if e.creds.Token == "" && (e.creds.Username == "" || e.creds.Password == "") {
 		e.mu.Unlock()
 		return errors.New("请输入工作台账号和密码")
 	}
@@ -88,7 +95,7 @@ func (e *Engine) SyncOnce() {
 	creds := e.creds
 	target := e.target
 	e.mu.Unlock()
-	if creds.Username == "" || creds.Password == "" {
+	if creds.Token == "" && (creds.Username == "" || creds.Password == "") {
 		return
 	}
 	if err := e.repo.refreshRefs(); err != nil {
@@ -96,7 +103,7 @@ func (e *Engine) SyncOnce() {
 		return
 	}
 	for _, branch := range target.Branches {
-		direction, message, err := e.repo.syncBranch(target.RemoteURL(), branch.Name, creds.Username, creds.Password)
+		direction, message, err := e.repo.syncBranch(target.RemoteURL(), branch.Name, creds.Username, creds.Password, creds.Token)
 		e.report(Status{At: time.Now(), Branch: branch.Name, Direction: direction, Message: message, Err: err})
 		if err != nil || direction == DirectionConflict || direction == DirectionBlocked {
 			return

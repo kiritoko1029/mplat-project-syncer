@@ -116,13 +116,16 @@ func relativeOrDot(root, folder string) string {
 	return filepath.ToSlash(rel)
 }
 
-func authHeader(username, password string) string {
+func authHeader(username, password, token string) string {
+	if token != "" {
+		return "Bearer " + token
+	}
 	value := username + ":" + password
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(value))
 }
 
-func (r *GitRepo) authenticated(args []string, username, password string) ([]byte, error) {
-	commandArgs := []string{"-c", "http.extraHeader=Authorization: " + authHeader(username, password)}
+func (r *GitRepo) authenticated(args []string, username, password, token string) ([]byte, error) {
+	commandArgs := []string{"-c", "http.extraHeader=Authorization: " + authHeader(username, password, token)}
 	commandArgs = append(commandArgs, "-C", r.Folder)
 	commandArgs = append(commandArgs, args...)
 	cmd := exec.Command("git", commandArgs...)
@@ -140,9 +143,9 @@ func (r *GitRepo) authenticated(args []string, username, password string) ([]byt
 	return out, nil
 }
 
-func (r *GitRepo) syncBranch(remoteURL, branch, username, password string) (Direction, string, error) {
+func (r *GitRepo) syncBranch(remoteURL, branch, username, password, token string) (Direction, string, error) {
 	ref := "refs/remotes/workbench/" + branch
-	if _, err := r.authenticated([]string{"fetch", "--no-tags", remoteURL, "refs/heads/" + branch + ":" + ref}, username, password); err != nil {
+	if _, err := r.authenticated([]string{"fetch", "--no-tags", remoteURL, "refs/heads/" + branch + ":" + ref}, username, password, token); err != nil {
 		return DirectionBlocked, "工作台 Git 拉取失败", err
 	}
 	local, err := r.revParse("refs/heads/" + branch)
@@ -161,7 +164,7 @@ func (r *GitRepo) syncBranch(remoteURL, branch, username, password string) (Dire
 	case DirectionEqual:
 		return direction, message, nil
 	case DirectionPush:
-		if _, err := r.authenticated([]string{"push", "--no-verify", remoteURL, "refs/heads/" + branch + ":refs/heads/" + branch}, username, password); err != nil {
+		if _, err := r.authenticated([]string{"push", "--no-verify", remoteURL, "refs/heads/" + branch + ":refs/heads/" + branch}, username, password, token); err != nil {
 			return direction, "本地领先，但工作台拒绝了快进推送", err
 		}
 		return direction, "本地提交已快进同步到工作台", nil

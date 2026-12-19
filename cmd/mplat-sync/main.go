@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -17,8 +19,13 @@ import (
 
 var version = "dev"
 
+func init() { runtime.LockOSThread() }
+
 type model struct {
 	delivery        *app.Delivery
+	application     *app.Application
+	window          *app.Window
+	tray            *app.StatusItem
 	web             app.WebHost
 	webView         *app.WebView
 	server          *syncer.ProtocolServer
@@ -34,6 +41,7 @@ type model struct {
 	lastSync        string
 	engine          *syncer.Engine
 	service         *syncer.ServiceClient
+	sessionToken    string
 	insecure        bool
 	connected       bool
 	user            syncer.User
@@ -42,59 +50,55 @@ type model struct {
 	projectID       string
 	repositoryName  string
 	workspaceStatus string
+	showSyncPanel   bool
 	mu              sync.Mutex
 }
 
 func (m *model) page() {
 	m.mu.Lock()
-	status, last, configured := m.status, m.lastSync, m.configured
-	connected, user, projects, repositories, workspaceStatus := m.connected, m.user, append([]syncer.Project(nil), m.projects...), append([]syncer.RepositoryInfo(nil), m.repositories...), m.workspaceStatus
+	status, last, configured, showSyncPanel := m.status, m.lastSync, m.configured, m.showSyncPanel
 	m.mu.Unlock()
-	ui.Column().Fill().Pad(24).Gap(12).Children(func() {
-		ui.Text("mplat Project Syncer").FontSize(24).Bold()
-		ui.Text("VivaUI 原生同步器 · " + version).Muted()
-		ui.TextField(&m.origin, "工作台公网地址", "https://workbench.example.com")
-		ui.Text("工作台来源：" + m.origin)
-		ui.Text("本地目录：" + m.root)
-		if ui.Button("选择本地项目目录").Clicked() {
-			m.selectDirectory()
-		}
-		ui.TextField(&m.username, "工作台用户名", "请输入工作台账号")
-		ui.TextField(&m.password, "工作台密码", "密码只保存在当前进程内")
-		ui.Row().Gap(8).Children(func() {
-			if ui.Button("连接公网工作台").Clicked() {
-				m.connect()
+	ui.Column().Fill().Children(func() {
+		ui.Row().Height(52).PadX(16).Gap(10).Items(ui.Center).Children(func() {
+			ui.Text("mplat").FontSize(18).Bold()
+			ui.Text("工作台桌面客户端").Muted()
+			if ui.Button("工作台").Clicked() {
+				m.showSyncPanel = false
 			}
-			if ui.Button("刷新工作区").Clicked() {
-				m.refreshWorkspace()
+			if ui.Button("同步").Clicked() {
+				m.showSyncPanel = true
 			}
+			if ui.Button("刷新").Clicked() && m.webView != nil {
+				m.webView.Reload()
+			}
+			ui.Text(status).Muted()
 		})
-		if connected {
-			ui.Text("已连接：" + user.DisplayName + "（" + user.Username + "）").Bold()
-			if len(projects) > 0 {
-				names := make([]string, 0, len(projects))
-				for _, project := range projects {
-					names = append(names, project.ID+" / "+project.Name)
-				}
-				ui.Text("可见项目：" + strings.Join(names, "、"))
+		if showSyncPanel {
+			m.syncPanel(configured, status, last)
+		} else {
+			content := ui.Slot().Grow(1)
+			if m.webView != nil {
+				content.NativeView(m.webView.ID())
 			}
-			ui.TextField(&m.projectID, "项目标识", "例如 workspace")
-			if ui.Button("读取项目仓库").Clicked() {
-				m.loadRepositories()
-			}
-			if len(repositories) > 0 {
-				names := make([]string, 0, len(repositories))
-				for _, repo := range repositories {
-					names = append(names, repo.Name+" · "+repo.ID)
-				}
-				ui.Text("项目仓库：" + strings.Join(names, "、"))
-			}
-			ui.Text("工作区概要：" + workspaceStatus).Muted()
 		}
-		ui.Text("导入连接码：" + m.code).Bold()
+	})
+}
+
+func (m *model) syncPanel(configured bool, status, last string) {
+	ui.Column().Fill().Pad(24).Gap(12).Children(func() {
+		ui.Text("本地同步").FontSize(22).Bold()
+		ui.Text("工作台页面保持在“工作台”标签中，本面板只负责本地目录和 Git 一致性同步。").Muted()
+		ui.TextField(&m.origin, "工作台公网地址", "https://workbench.example.com")
+		ui.Row().Gap(8).Children(func() {
+			if ui.Button("选择本地项目目录").Clicked() {
+				m.selectDirectory()
+			}
+			ui.Text(m.root).Muted()
+		})
 		if configured {
-			ui.Text("已收到工作台仓库：" + m.target.ProjectID + " / " + m.target.RepositoryName).Bold()
+			ui.Text("已配置：" + m.target.ProjectID + " / " + m.target.RepositoryName).Bold()
 		}
+		ui.Text("导入连接码：" + m.code).Muted()
 		ui.Row().Gap(8).Children(func() {
 			if ui.Button("开始自动同步").Clicked() {
 				m.startSync()
@@ -103,26 +107,10 @@ func (m *model) page() {
 				m.syncOnce()
 			}
 		})
-		ui.Text("状态：" + status)
 		if last != "" {
 			ui.Text("最近同步：" + last).Muted()
 		}
-		ui.Row().Gap(8).Children(func() {
-			if ui.Button("打开工作台").Clicked() {
-				if m.webView == nil {
-					m.openWorkbench()
-				} else {
-					m.webView.Load(m.origin)
-				}
-			}
-			if ui.Button("刷新工作台").Clicked() && m.webView != nil {
-				m.webView.Reload()
-			}
-		})
-		content := ui.Slot().Grow(1)
-		if m.webView != nil {
-			content.NativeView(m.webView.ID())
-		}
+		ui.Text("关闭窗口只会隐藏应用，同步任务会继续在后台运行。可从系统托盘重新打开。").Muted()
 	})
 }
 
@@ -130,9 +118,13 @@ func (m *model) openWorkbench() {
 	view, err := m.web.Open(app.WebViewConfig{
 		URL:       m.origin,
 		Partition: "mplat-workbench",
+		OnMessage: func(message string) { m.onWebMessage(message) },
 		OnLoad: func(load app.WebLoad) {
 			if load.Phase == app.WebLoadFinished {
 				m.status = "工作台页面已加载"
+				if m.webView != nil {
+					m.webView.Eval(`(function(){function syncerToken(){var t=localStorage.getItem('mplat.wb.token');if(t&&window.viva){window.viva.postMessage(JSON.stringify({type:'workbench-token',token:t}));}}syncerToken();setInterval(syncerToken,2000);})();`)
+				}
 			}
 		},
 		OnProcessFailed: func(failure app.WebProcessFailure) {
@@ -144,6 +136,31 @@ func (m *model) openWorkbench() {
 		return
 	}
 	m.webView = view
+}
+
+func (m *model) onWebMessage(message string) {
+	var event struct {
+		Type  string `json:"type"`
+		Token string `json:"token"`
+	}
+	if json.Unmarshal([]byte(message), &event) != nil || event.Type != "workbench-token" || event.Token == "" {
+		return
+	}
+	if m.service == nil {
+		m.service = syncer.NewServiceClient(m.origin, m.insecure)
+	}
+	m.service.SetToken(event.Token)
+	m.sessionToken = event.Token
+	if m.engine != nil {
+		m.engine.SetToken(event.Token)
+		if err := m.engine.Start(); err != nil {
+			m.updateStatus(err.Error())
+		} else {
+			m.updateStatus("已连接工作台会话，自动同步已启动")
+		}
+	} else {
+		m.updateStatus("已连接工作台会话")
+	}
 }
 
 func (m *model) connect() {
@@ -273,7 +290,7 @@ func (m *model) onConfigured(target syncer.Target) {
 		m.mu.Lock()
 		m.target = target
 		m.configured = true
-		m.status = "已收到导入仓库配置，请输入工作台账号后启动自动同步"
+		m.status = "已收到导入仓库配置，工作台网页登录后会自动同步"
 		m.mu.Unlock()
 	})
 }
@@ -311,13 +328,17 @@ func runImport(root, origin string, username, password string, interval time.Dur
 		repo, repoErr := scanner.Repo(target.LocalID)
 		if repoErr == nil {
 			m.engine = syncer.NewEngine(repo, target, interval, m.onSync)
+			if m.sessionToken != "" {
+				m.engine.SetToken(m.sessionToken)
+				_ = m.engine.Start()
+			}
 			if username != "" && password != "" {
 				m.username, m.password = username, password
 				m.startSync()
 			}
 		}
 	}
-	return desktop.Run(app.Config{Title: "mplat Project Syncer", Width: 1280, Height: 860, Delivery: &delivery, Web: &m.web}, ui.PageConfig{View: m.page})
+	return runDesktop(m, &delivery, server)
 }
 
 func runWatch(root, origin, projectID, repositoryName, branches, username, password string, interval time.Duration, insecure bool) error {
@@ -351,10 +372,65 @@ func runWatch(root, origin, projectID, repositoryName, branches, username, passw
 	m := &model{delivery: &delivery, root: root, origin: origin, target: target, configured: true, status: "已配置", username: username, password: password, insecure: insecure}
 	m.web.OnReady = m.openWorkbench
 	m.engine = syncer.NewEngine(repo, target, interval, m.onSync)
-	if err := m.engine.Start(); err != nil {
-		return err
+	if username != "" && password != "" {
+		m.engine.SetCredentials(syncer.Credentials{Username: username, Password: password})
+		if err := m.engine.Start(); err != nil {
+			return err
+		}
 	}
-	return desktop.Run(app.Config{Title: "mplat Project Syncer", Width: 1280, Height: 860, Delivery: &delivery, Web: &m.web}, ui.PageConfig{View: m.page})
+	return runDesktop(m, &delivery, nil)
+}
+
+func runDesktop(m *model, delivery *app.Delivery, server *syncer.ProtocolServer) error {
+	return app.RunApplication(func(application *app.Application) error {
+		m.application = application
+		resident := false
+		var window *app.Window
+		config := app.Config{
+			Title: "mplat Project Syncer", Width: 1280, Height: 860, Delivery: delivery, Web: &m.web,
+			OnCloseRequest: func(allow func()) {
+				if resident && window != nil {
+					window.Hide()
+					return
+				}
+				allow()
+			},
+			OnClosed: func() {
+				if m.engine != nil {
+					m.engine.Stop()
+				}
+				if server != nil {
+					_ = server.Close()
+				}
+			},
+		}
+		opened, err := desktop.OpenWindow(application, config, ui.PageConfig{View: m.page})
+		if err != nil {
+			return err
+		}
+		window = opened
+		m.window = opened
+		item, itemErr := application.AddStatusItem(app.StatusItemConfig{
+			Tooltip: "mplat 工作台同步器",
+			Icon:    loadStatusIcon(),
+			Menu: func() []app.MenuItem {
+				return []app.MenuItem{
+					{Title: "打开工作台", OnSelect: func() { m.showSyncPanel = false; window.Show() }},
+					{Title: "打开同步面板", OnSelect: func() { m.showSyncPanel = true; window.Show() }},
+					{Title: "立即同步", OnSelect: m.syncOnce},
+					{Separator: true},
+					{Title: "退出程序", OnSelect: application.Quit},
+				}
+			},
+		})
+		if itemErr != nil {
+			m.status = "系统托盘不可用，关闭窗口会退出程序"
+			return nil
+		}
+		m.tray = item
+		resident = true
+		return nil
+	})
 }
 
 func main() {

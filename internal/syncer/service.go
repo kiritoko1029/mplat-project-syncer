@@ -56,6 +56,8 @@ func NewServiceClient(origin string, insecure bool) *ServiceClient {
 
 func (c *ServiceClient) Origin() string { return c.origin }
 
+func (c *ServiceClient) SetToken(token string) { c.token = strings.TrimSpace(token) }
+
 func (c *ServiceClient) Login(username, password string) (User, error) {
 	var result struct {
 		Token string `json:"token"`
