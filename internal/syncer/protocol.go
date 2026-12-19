@@ -47,6 +47,12 @@ func (s *ProtocolServer) Code() string {
 func (s *ProtocolServer) Serve() error { return s.httpServer.Serve(s.listener) }
 func (s *ProtocolServer) Close() error { return s.httpServer.Close() }
 
+func (s *ProtocolServer) SetOrigin(origin string) {
+	s.mu.Lock()
+	s.Origin = strings.TrimRight(origin, "/")
+	s.mu.Unlock()
+}
+
 func (s *ProtocolServer) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodOptions {
@@ -92,13 +98,19 @@ func (s *ProtocolServer) handler() http.Handler {
 }
 
 func (s *ProtocolServer) valid(r *http.Request) bool {
+	s.mu.Lock()
+	origin := s.Origin
+	s.mu.Unlock()
 	return strings.HasPrefix(r.Host, "127.0.0.1:") &&
-		r.Header.Get("Origin") == s.Origin &&
+		r.Header.Get("Origin") == origin &&
 		map[string]bool{"/scan": true, "/inspect": true, "/pack": true, "/configure": true, "/finish": true}[r.URL.Path]
 }
 
 func (s *ProtocolServer) cors(w http.ResponseWriter) {
-	w.Header().Set("Access-Control-Allow-Origin", s.Origin)
+	s.mu.Lock()
+	origin := s.Origin
+	s.mu.Unlock()
+	w.Header().Set("Access-Control-Allow-Origin", origin)
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Workbench-Pair")
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Private-Network", "true")

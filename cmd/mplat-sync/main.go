@@ -18,37 +18,81 @@ import (
 var version = "dev"
 
 type model struct {
-	delivery   *app.Delivery
-	server     *syncer.ProtocolServer
-	scanner    *syncer.Scanner
-	root       string
-	origin     string
-	code       string
-	target     syncer.Target
-	configured bool
-	username   string
-	password   string
-	status     string
-	lastSync   string
-	engine     *syncer.Engine
-	mu         sync.Mutex
+	delivery        *app.Delivery
+	server          *syncer.ProtocolServer
+	scanner         *syncer.Scanner
+	root            string
+	origin          string
+	code            string
+	target          syncer.Target
+	configured      bool
+	username        string
+	password        string
+	status          string
+	lastSync        string
+	engine          *syncer.Engine
+	service         *syncer.ServiceClient
+	insecure        bool
+	connected       bool
+	user            syncer.User
+	projects        []syncer.Project
+	repositories    []syncer.RepositoryInfo
+	projectID       string
+	repositoryName  string
+	workspaceStatus string
+	mu              sync.Mutex
 }
 
 func (m *model) page() {
 	m.mu.Lock()
 	status, last, configured := m.status, m.lastSync, m.configured
+	connected, user, projects, repositories, workspaceStatus := m.connected, m.user, append([]syncer.Project(nil), m.projects...), append([]syncer.RepositoryInfo(nil), m.repositories...), m.workspaceStatus
 	m.mu.Unlock()
 	ui.Column().Fill().Pad(24).Gap(12).Children(func() {
 		ui.Text("mplat Project Syncer").FontSize(24).Bold()
 		ui.Text("VivaUI 原生同步器 · " + version).Muted()
+		ui.TextField(&m.origin, "工作台公网地址", "https://workbench.example.com")
 		ui.Text("工作台来源：" + m.origin)
 		ui.Text("本地目录：" + m.root)
+		if ui.Button("选择本地项目目录").Clicked() {
+			m.selectDirectory()
+		}
+		ui.TextField(&m.username, "工作台用户名", "请输入工作台账号")
+		ui.TextField(&m.password, "工作台密码", "密码只保存在当前进程内")
+		ui.Row().Gap(8).Children(func() {
+			if ui.Button("连接公网工作台").Clicked() {
+				m.connect()
+			}
+			if ui.Button("刷新工作区").Clicked() {
+				m.refreshWorkspace()
+			}
+		})
+		if connected {
+			ui.Text("已连接：" + user.DisplayName + "（" + user.Username + "）").Bold()
+			if len(projects) > 0 {
+				names := make([]string, 0, len(projects))
+				for _, project := range projects {
+					names = append(names, project.ID+" / "+project.Name)
+				}
+				ui.Text("可见项目：" + strings.Join(names, "、"))
+			}
+			ui.TextField(&m.projectID, "项目标识", "例如 workspace")
+			if ui.Button("读取项目仓库").Clicked() {
+				m.loadRepositories()
+			}
+			if len(repositories) > 0 {
+				names := make([]string, 0, len(repositories))
+				for _, repo := range repositories {
+					names = append(names, repo.Name+" · "+repo.ID)
+				}
+				ui.Text("项目仓库：" + strings.Join(names, "、"))
+			}
+			ui.Text("工作区概要：" + workspaceStatus).Muted()
+		}
 		ui.Text("导入连接码：" + m.code).Bold()
 		if configured {
 			ui.Text("已收到工作台仓库：" + m.target.ProjectID + " / " + m.target.RepositoryName).Bold()
 		}
-		ui.TextField(&m.username, "工作台用户名", "请输入工作台账号")
-		ui.TextField(&m.password, "工作台密码", "密码只保存在当前进程内")
 		ui.Row().Gap(8).Children(func() {
 			if ui.Button("开始自动同步").Clicked() {
 				m.startSync()
@@ -62,6 +106,98 @@ func (m *model) page() {
 			ui.Text("最近同步：" + last).Muted()
 		}
 	})
+}
+
+func (m *model) connect() {
+	origin, username, password, insecure := m.origin, m.username, m.password, m.insecure
+	m.updateStatus("正在连接公网工作台")
+	go func() {
+		client := syncer.NewServiceClient(origin, insecure)
+		user, err := client.Login(username, password)
+		if err != nil {
+			m.updateStatus(err.Error())
+			return
+		}
+		bootstrap, err := client.Bootstrap()
+		if err != nil {
+			m.updateStatus(err.Error())
+			return
+		}
+		if m.server != nil {
+			m.server.SetOrigin(origin)
+		}
+		m.delivery.Post(func() {
+			m.mu.Lock()
+			m.service = client
+			m.user = user
+			m.projects = bootstrap.Projects
+			m.connected = true
+			m.status = "已连接公网工作台"
+			m.mu.Unlock()
+		})
+	}()
+}
+
+func (m *model) selectDirectory() {
+	directory, err := app.OpenDirectory(app.OpenDirectoryOptions{Title: "选择本地项目目录", InitialDirectory: m.root})
+	if err != nil {
+		if err != app.ErrCanceled {
+			m.updateStatus(err.Error())
+		}
+		return
+	}
+	scanner, err := syncer.NewScanner(directory)
+	if err != nil {
+		m.updateStatus(err.Error())
+		return
+	}
+	m.mu.Lock()
+	m.root = directory
+	m.scanner = scanner
+	m.engine = nil
+	m.configured = false
+	m.status = "本地目录已更新，请重新开始导入"
+	m.mu.Unlock()
+	if m.server != nil {
+		m.server.Scanner = scanner
+	}
+	m.delivery.Post(func() {})
+}
+
+func (m *model) loadRepositories() {
+	projectID := m.projectID
+	if m.service == nil || projectID == "" {
+		m.updateStatus("请先连接工作台并填写项目标识")
+		return
+	}
+	m.updateStatus("正在读取项目仓库")
+	go func() {
+		repositories, err := m.service.Repositories(projectID)
+		if err != nil {
+			m.updateStatus(err.Error())
+			return
+		}
+		m.delivery.Post(func() { m.mu.Lock(); m.repositories = repositories; m.status = "项目仓库已更新"; m.mu.Unlock() })
+	}()
+}
+
+func (m *model) refreshWorkspace() {
+	if m.service == nil || m.projectID == "" {
+		m.updateStatus("请先连接工作台并填写项目标识")
+		return
+	}
+	go func() {
+		workspace, err := m.service.Workspace(m.projectID)
+		if err != nil {
+			m.updateStatus(err.Error())
+			return
+		}
+		m.delivery.Post(func() {
+			m.mu.Lock()
+			m.workspaceStatus = fmt.Sprintf("运行 %d · 工单 %d · 补丁 %d", len(workspace.Runs), len(workspace.Issues), len(workspace.Fixes))
+			m.mu.Unlock()
+		})
+	}()
 }
 
 func (m *model) startSync() {
@@ -113,7 +249,7 @@ func (m *model) onSync(status syncer.Status) {
 	})
 }
 
-func runImport(root, origin string, username, password string, interval time.Duration) error {
+func runImport(root, origin string, username, password string, interval time.Duration, insecure bool) error {
 	scanner, err := syncer.NewScanner(root)
 	if err != nil {
 		return err
@@ -124,7 +260,7 @@ func runImport(root, origin string, username, password string, interval time.Dur
 	}
 	defer server.Close()
 	var delivery app.Delivery
-	m := &model{delivery: &delivery, server: server, scanner: scanner, root: root, origin: origin, code: server.Code(), status: "等待工作台导入"}
+	m := &model{delivery: &delivery, server: server, scanner: scanner, root: root, origin: origin, code: server.Code(), status: "等待工作台导入", insecure: insecure}
 	server.OnConfigure = m.onConfigured
 	go func() {
 		if err := server.Serve(); err != nil && !strings.Contains(err.Error(), "Server closed") {
@@ -145,7 +281,7 @@ func runImport(root, origin string, username, password string, interval time.Dur
 	return desktop.Run(app.Config{Title: "mplat Project Syncer", Width: 720, Height: 620, Delivery: &delivery}, ui.PageConfig{View: m.page})
 }
 
-func runWatch(root, origin, projectID, repositoryName, branches, username, password string, interval time.Duration) error {
+func runWatch(root, origin, projectID, repositoryName, branches, username, password string, interval time.Duration, insecure bool) error {
 	scanner, err := syncer.NewScanner(root)
 	if err != nil {
 		return err
@@ -173,7 +309,7 @@ func runWatch(root, origin, projectID, repositoryName, branches, username, passw
 	}
 	target := syncer.Target{Origin: origin, ProjectID: projectID, RepositoryName: repositoryName, Branches: branchList}
 	var delivery app.Delivery
-	m := &model{delivery: &delivery, root: root, origin: origin, target: target, configured: true, status: "已配置", username: username, password: password}
+	m := &model{delivery: &delivery, root: root, origin: origin, target: target, configured: true, status: "已配置", username: username, password: password, insecure: insecure}
 	m.engine = syncer.NewEngine(repo, target, interval, m.onSync)
 	if err := m.engine.Start(); err != nil {
 		return err
@@ -182,25 +318,30 @@ func runWatch(root, origin, projectID, repositoryName, branches, username, passw
 }
 
 func main() {
-	if len(os.Args) < 2 {
-		log.Fatal("用法：mplat-sync import|watch [参数]")
+	subcommand := "import"
+	if len(os.Args) >= 2 && !strings.HasPrefix(os.Args[1], "-") {
+		subcommand = os.Args[1]
 	}
-	subcommand := os.Args[1]
 	flags := flag.NewFlagSet(subcommand, flag.ExitOnError)
 	directory := flags.String("directory", ".", "本地项目目录")
-	origin := flags.String("origin", "http://127.0.0.1:18751", "工作台来源")
+	origin := flags.String("origin", "https://43.138.190.79", "工作台公网地址")
 	username := flags.String("username", "", "工作台账号，可在窗口中填写")
 	password := flags.String("password", "", "工作台密码，仅当前进程使用")
 	interval := flags.Duration("interval", 5*time.Second, "自动同步检查间隔")
 	projectID := flags.String("project", "", "工作台项目标识")
 	repository := flags.String("repository", "", "工作台仓库名")
 	branches := flags.String("branches", "", "逗号分隔的分支名")
-	_ = flags.Parse(os.Args[2:])
+	insecure := flags.Bool("insecure", false, "跳过 HTTPS 证书校验，仅在明确使用自签名服务时开启")
+	args := os.Args[1:]
+	if subcommand != "import" || len(os.Args) >= 2 && os.Args[1] == subcommand {
+		args = os.Args[2:]
+	}
+	_ = flags.Parse(args)
 	var err error
 	if subcommand == "import" {
-		err = runImport(*directory, *origin, *username, *password, *interval)
+		err = runImport(*directory, *origin, *username, *password, *interval, *insecure)
 	} else if subcommand == "watch" {
-		err = runWatch(*directory, *origin, *projectID, *repository, *branches, *username, *password, *interval)
+		err = runWatch(*directory, *origin, *projectID, *repository, *branches, *username, *password, *interval, *insecure)
 	} else {
 		err = fmt.Errorf("未知子命令 %s", subcommand)
 	}

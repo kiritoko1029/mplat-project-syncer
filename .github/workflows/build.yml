@@ -45,12 +45,33 @@ jobs:
           mkdir -p dist
           suffix=
           if [ "$GOOS" = windows ]; then suffix=.exe; fi
-          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o "dist/mplat-sync-${GOOS}-${GOARCH}${suffix}" ./cmd/mplat-sync
+          flags="-s -w -X main.version=${GITHUB_REF_NAME}"
+          if [ "$GOOS" = windows ]; then flags="-H=windowsgui $flags"; fi
+          go build -trimpath -ldflags "$flags" -o "dist/mplat-sync-${GOOS}-${GOARCH}${suffix}" ./cmd/mplat-sync
       - name: Archive
         shell: bash
         run: |
           mkdir -p release
-          if [ "${{ matrix.archive }}" = zip ]; then
+          if [ "${{ matrix.goos }}" = darwin ]; then
+            mkdir -p dist/mplat-sync.app/Contents/MacOS dist/mplat-sync.app/Contents/Resources
+            mv "dist/mplat-sync-darwin-${{ matrix.goarch }}" dist/mplat-sync.app/Contents/MacOS/mplat-sync
+            cat > dist/mplat-sync.app/Contents/Info.plist <<'PLIST'
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict>
+              <key>CFBundleDisplayName</key><string>mplat Project Syncer</string>
+              <key>CFBundleExecutable</key><string>mplat-sync</string>
+              <key>CFBundleIdentifier</key><string>com.kiritoko1029.mplat-project-syncer</string>
+              <key>CFBundleName</key><string>mplat Project Syncer</string>
+              <key>CFBundlePackageType</key><string>APPL</string>
+              <key>CFBundleShortVersionString</key><string>${GITHUB_REF_NAME}</string>
+              <key>CFBundleVersion</key><string>${GITHUB_SHA}</string>
+              <key>LSMinimumSystemVersion</key><string>12.0</string>
+            </dict></plist>
+PLIST
+            chmod +x dist/mplat-sync.app/Contents/MacOS/mplat-sync
+            ditto -c -k --sequesterRsrc --keepParent dist/mplat-sync.app "release/mplat-sync-darwin-${{ matrix.goarch }}.app.zip"
+          elif [ "${{ matrix.archive }}" = zip ]; then
             powershell -NoProfile -Command "Compress-Archive -Path 'dist/*' -DestinationPath 'release/mplat-sync-${{ matrix.goos }}-${{ matrix.goarch }}.zip'"
           else
             tar -czf "release/mplat-sync-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" -C dist .
